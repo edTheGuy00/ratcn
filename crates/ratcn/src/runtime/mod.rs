@@ -203,7 +203,7 @@ pub use event::{
     Event, EventResult, KeyChord, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseKind,
     ScrollDirection, Unsupported,
 };
-pub use focus::{FocusState, TabWrap};
+pub use focus::{ArrowTraversal, FocusState, TabWrap};
 pub use modal::{ModalOpenError, ModalState};
 
 #[cfg(test)]

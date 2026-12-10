@@ -27,7 +27,9 @@ use crate::Theme;
 
 use super::engine::{DeclarationEnv, LayerKind, Projection, RenderPass};
 use super::gesture::Press;
-use super::{ChildId, Event, EventResult, KeyChord, MouseButton, MouseEvent, TabWrap};
+use super::{
+    ArrowTraversal, ChildId, Event, EventResult, KeyChord, MouseButton, MouseEvent, TabWrap,
+};
 
 /// Everything available while declaring one frame: how to declare children,
 /// and the geometry and state to declare them from.
@@ -960,6 +962,7 @@ impl PointerShape {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScopeOptions {
     pub(crate) tab_wrap: TabWrap,
+    pub(crate) arrow_traversal: ArrowTraversal,
     pub(crate) focusable: bool,
     pub(crate) hover_focus: bool,
     pub(crate) focus_keys: Vec<FocusKeyBinding>,
@@ -974,6 +977,23 @@ impl ScopeOptions {
     #[must_use]
     pub const fn tab_wrap(mut self, tab_wrap: TabWrap) -> Self {
         self.tab_wrap = tab_wrap;
+        self
+    }
+
+    /// Let arrow keys step focus for anything focused inside this scope.
+    ///
+    /// Off by default. When set, an arrow on the chosen axis that the focused
+    /// component and its ancestors declined moves focus exactly as Tab or
+    /// Shift+Tab would from there, [`TabWrap`] included. A component that
+    /// uses arrows itself — a list, a text input — keeps them, because the
+    /// step is only taken for a key nothing handled.
+    ///
+    /// See [`ArrowTraversal`] for the axes, and
+    /// [`Ratcn::arrow_traversal`](super::Ratcn::arrow_traversal) for the root
+    /// scope.
+    #[must_use]
+    pub const fn arrow_traversal(mut self, arrow_traversal: ArrowTraversal) -> Self {
+        self.arrow_traversal = arrow_traversal;
         self
     }
 

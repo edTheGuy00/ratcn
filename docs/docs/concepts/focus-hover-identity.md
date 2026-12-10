@@ -59,6 +59,14 @@ for the exact semantics.
 `TabWrap::Escape` lets Tab leave it and continue in the parent. Shift+Tab walks
 backwards.
 
+**Arrow keys can take the same steps**, when a scope asks for it.
+`ScopeOptions::arrow_traversal(ArrowTraversal::Vertical)` makes Down and Up step
+focus like Tab and Shift+Tab for anything focused inside that scope
+(`Horizontal` uses Right and Left, `Both` uses all four), and
+`Ratcn::arrow_traversal` does the same for the whole app. It is off by default.
+Only an arrow the focused component and its ancestors declined moves focus, so
+a list or a text input keeps its own arrows.
+
 **Focus keys** jump between panes: a `focus_key` binding on the root or a scope
 maps a key chord to a path, and focus lands on that target's first focusable
 leaf. Character chords ignore Shift and letter case, while Ctrl and Alt must

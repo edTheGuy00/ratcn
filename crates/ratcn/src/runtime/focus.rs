@@ -4,9 +4,10 @@
 //! state. Hand it to the runtime with [`Ratcn::focus`](super::Ratcn::focus),
 //! which pairs the accessor that reads it with the message that replaces it;
 //! the runtime then moves it as Tab, Shift+Tab, and pointer presses land.
-//! [`TabWrap`] decides what a focus scope does at its ends.
+//! [`TabWrap`] decides what a focus scope does at its ends, and
+//! [`ArrowTraversal`] lets arrow keys take the same steps.
 
-use super::ChildId;
+use super::{ChildId, KeyCode, KeyEvent, Step};
 
 /// Which component currently has keyboard focus, stored as a path.
 ///
@@ -201,4 +202,48 @@ pub enum TabWrap {
     /// focusable children) Tab stays put. Typical for roots, dialogs, and panes
     /// that should trap Tab.
     Wrap,
+}
+
+/// Whether arrow keys step focus through a scope the way Tab does.
+///
+/// Off by default: an arrow the focused component declines is then left for
+/// the app. Opt a scope in with
+/// [`ScopeOptions::arrow_traversal`](super::ScopeOptions::arrow_traversal), or
+/// the root with [`Ratcn::arrow_traversal`](super::Ratcn::arrow_traversal),
+/// for layouts that should be walkable without Tab and Shift+Tab — a button
+/// row, a form, a keyboard-only or phone terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ArrowTraversal {
+    /// Arrows do not move focus.
+    #[default]
+    Off,
+    /// Right steps forward and Left backward.
+    Horizontal,
+    /// Down steps forward and Up backward.
+    Vertical,
+    /// Right and Down step forward, Left and Up backward.
+    Both,
+}
+
+impl ArrowTraversal {
+    /// The step `key` takes under this setting. Only a bare arrow steps: one
+    /// held with Ctrl, Alt, or Shift is a different chord and is left alone.
+    pub(crate) const fn step(self, key: &KeyEvent) -> Option<Step> {
+        if key.modifiers.ctrl || key.modifiers.alt || key.modifiers.shift {
+            return None;
+        }
+        let (horizontal, vertical) = match self {
+            Self::Off => (false, false),
+            Self::Horizontal => (true, false),
+            Self::Vertical => (false, true),
+            Self::Both => (true, true),
+        };
+        match key.code {
+            KeyCode::Right if horizontal => Some(Step::Forward),
+            KeyCode::Left if horizontal => Some(Step::Backward),
+            KeyCode::Down if vertical => Some(Step::Forward),
+            KeyCode::Up if vertical => Some(Step::Backward),
+            _ => None,
+        }
+    }
 }

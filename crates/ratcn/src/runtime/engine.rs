@@ -27,8 +27,9 @@ use crate::Theme;
 use crate::backdrop::dim_background;
 
 use super::{
-    ChildId, Component, DeclareCtx, Event, EventCtx, EventResult, FocusState, KeyEvent, ModalState,
-    MouseButton, MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions, Step, TabWrap,
+    ArrowTraversal, ChildId, Component, DeclareCtx, Event, EventCtx, EventResult, FocusState,
+    KeyEvent, ModalState, MouseButton, MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions,
+    Step, TabWrap,
     component::{InteractionFlags, PaintRoute, PaintTarget, PointerInputs, TransientMap},
     focus,
     gesture::Gestures,
@@ -1846,6 +1847,17 @@ impl<State, Msg> Ratcn<State, Msg> {
         self
     }
 
+    /// Let arrow keys step focus anywhere in the app.
+    ///
+    /// The root-scope version of [`ScopeOptions::arrow_traversal`]: an arrow
+    /// on the chosen axis that nothing handled moves focus as Tab or Shift+Tab
+    /// would. Off by default.
+    #[must_use]
+    pub fn arrow_traversal(mut self, arrow_traversal: ArrowTraversal) -> Self {
+        self.root_options.arrow_traversal = arrow_traversal;
+        self
+    }
+
     /// Make pointer motion move focus between the root's direct children.
     ///
     /// The root-scope version of [`ScopeOptions::hover_focus`], for layouts
@@ -2316,10 +2328,12 @@ impl<State, Msg> Ratcn<State, Msg> {
     /// chain differs — keys descend the focus path rather than a hit test.
     ///
     /// The fallbacks are traversal and jumps, and they are exclusive. Tab and
-    /// `BackTab` move focus one step; any other key may match a
-    /// [`focus_key`](Ratcn::focus_key) binding and jump to a named path. A key
-    /// that is traversal never consults the bindings, so a binding cannot
-    /// shadow Tab.
+    /// `BackTab` move focus one step, and so does an arrow that a scope around
+    /// the focus opted into with
+    /// [`arrow_traversal`](ScopeOptions::arrow_traversal); any other key may
+    /// match a [`focus_key`](Ratcn::focus_key) binding and jump to a named
+    /// path. A key that is traversal never consults the bindings, so a binding
+    /// cannot shadow Tab.
     fn route_to_focus(&mut self, event: &Event, state: &State) -> EventResult<Msg> {
         let focus = self.surface.resolve_focus(self.stored_focus(state));
         let chain = self.key_bubble_chain(&focus);
@@ -2332,7 +2346,10 @@ impl<State, Msg> Ratcn<State, Msg> {
         let Event::Key(key) = event else {
             return EventResult::Ignored;
         };
-        match key.traversal_step() {
+        let step = key
+            .traversal_step()
+            .or_else(|| self.arrow_step(key, &chain));
+        match step {
             Some(direction) => {
                 match self
                     .surface
@@ -2347,6 +2364,21 @@ impl<State, Msg> Ratcn<State, Msg> {
                 .focus_key_jump(key, &chain, &focus)
                 .unwrap_or(EventResult::Ignored),
         }
+    }
+
+    /// The step an arrow key takes because a scope holding the focus opted
+    /// into [`arrow_traversal`](ScopeOptions::arrow_traversal), or `None`.
+    ///
+    /// Any scope along the chain may grant it, and so may the root, so an
+    /// inner scope adds an axis to what an outer one allows rather than
+    /// replacing it. The chain is already cut at a layer that has taken the
+    /// screen over, which keeps a covered scope's setting out of a modal.
+    fn arrow_step(&self, key: &KeyEvent, chain: &[usize]) -> Option<Step> {
+        chain
+            .iter()
+            .map(|&index| &self.surface.nodes[index].options)
+            .chain([&self.root_options])
+            .find_map(|options| options.arrow_traversal.step(key))
     }
 
     /// The chain a key bubbles through: the focused leaf up to the root, cut

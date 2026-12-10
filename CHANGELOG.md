@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `ScopeOptions::arrow_traversal` and `Ratcn::arrow_traversal`, with the
+  `ArrowTraversal` axes (`Horizontal`, `Vertical`, `Both`): an opt-in that lets
+  an arrow key nothing handled step focus as Tab or Shift+Tab would, `TabWrap`
+  included. Off by default, and a component that uses arrows itself keeps them.
+
 ## [0.1.1] - 2026-11-29
 
 ### Added

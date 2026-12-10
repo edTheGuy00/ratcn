@@ -1317,3 +1317,254 @@ fn focus_path_rejects_inactive_layers_and_descends_in_active_modal() {
         ]))
     );
 }
+
+/// Two leaves inside a scope with `options`, then one leaf after it.
+fn render_arrow_fixture(
+    driver: &mut Driver<FocusTestState, FocusTestMsg>,
+    state: &FocusTestState,
+    options: &ScopeOptions,
+) {
+    let area = driver.area();
+    driver.render(state, |ctx| {
+        ctx.scope(ChildId::Static("row"), Rect::ZERO, options.clone(), |ctx| {
+            ctx.component(ChildId::Static("a"), FocusLeaf::enabled(), area);
+            ctx.component(ChildId::Static("b"), FocusLeaf::enabled(), area);
+        });
+        ctx.component(ChildId::Static("after"), FocusLeaf::enabled(), area);
+    });
+}
+
+fn arrow_focus(path: &[&'static str]) -> FocusState {
+    FocusState::intent(path.iter().copied().map(ChildId::Static))
+}
+
+fn moved_to(path: &[&'static str]) -> EventResult<FocusTestMsg> {
+    EventResult::Emit(FocusTestMsg::Focus(arrow_focus(path)))
+}
+
+// Arrow traversal is opt-in: an app that reads unhandled arrows itself must
+// keep receiving them until it asks for the runtime to take them.
+#[test]
+fn arrows_do_not_move_focus_unless_a_scope_opts_in() {
+    let state = FocusTestState {
+        focus: arrow_focus(&["row", "a"]),
+    };
+    let mut driver = focus_driver(10, 1);
+    render_arrow_fixture(&mut driver, &state, &ScopeOptions::default());
+
+    for code in [KeyCode::Down, KeyCode::Right, KeyCode::Up, KeyCode::Left] {
+        assert_eq!(
+            driver.event(Event::Key(KeyEvent::new(code)), &state),
+            EventResult::Ignored
+        );
+    }
+}
+
+// The point of the option: an arrow takes the step Tab or Shift+Tab would
+// take from the same place, so one order serves both ways of walking a UI.
+#[test]
+fn opted_in_arrows_take_the_same_step_as_tab_on_their_axis_only() {
+    let cases = [
+        (ArrowTraversal::Vertical, KeyCode::Down, KeyCode::Up),
+        (ArrowTraversal::Horizontal, KeyCode::Right, KeyCode::Left),
+    ];
+    for (setting, forward, backward) in cases {
+        let options = ScopeOptions::default().arrow_traversal(setting);
+        let mut driver = focus_driver(10, 1);
+
+        let on_a = FocusTestState {
+            focus: arrow_focus(&["row", "a"]),
+        };
+        render_arrow_fixture(&mut driver, &on_a, &options);
+        assert_eq!(
+            driver.event(Event::Key(KeyEvent::new(forward)), &on_a),
+            driver.event(Event::Key(KeyEvent::new(KeyCode::Tab)), &on_a),
+        );
+        assert_eq!(
+            driver.event(Event::Key(KeyEvent::new(forward)), &on_a),
+            moved_to(&["row", "b"])
+        );
+
+        let on_b = FocusTestState {
+            focus: arrow_focus(&["row", "b"]),
+        };
+        render_arrow_fixture(&mut driver, &on_b, &options);
+        assert_eq!(
+            driver.event(Event::Key(KeyEvent::new(backward)), &on_b),
+            moved_to(&["row", "a"])
+        );
+
+        // The other axis stays with the app.
+        let other = if setting == ArrowTraversal::Vertical {
+            [KeyCode::Right, KeyCode::Left]
+        } else {
+            [KeyCode::Down, KeyCode::Up]
+        };
+        for code in other {
+            assert_eq!(
+                driver.event(Event::Key(KeyEvent::new(code)), &on_b),
+                EventResult::Ignored
+            );
+        }
+    }
+}
+
+#[test]
+fn both_axes_step_and_a_modified_arrow_is_left_alone() {
+    let state = FocusTestState {
+        focus: arrow_focus(&["row", "a"]),
+    };
+    let mut driver = focus_driver(10, 1);
+    render_arrow_fixture(
+        &mut driver,
+        &state,
+        &ScopeOptions::default().arrow_traversal(ArrowTraversal::Both),
+    );
+
+    for code in [KeyCode::Down, KeyCode::Right] {
+        assert_eq!(
+            driver.event(Event::Key(KeyEvent::new(code)), &state),
+            moved_to(&["row", "b"])
+        );
+    }
+    // Ctrl+Down, Alt+Down and Shift+Down are chords an app binds for other
+    // things (move a row, extend a selection), so they never step focus.
+    for modifiers in [
+        Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        },
+        Modifiers {
+            alt: true,
+            ..Modifiers::NONE
+        },
+        Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        },
+    ] {
+        let key = KeyEvent {
+            code: KeyCode::Down,
+            modifiers,
+        };
+        assert_eq!(driver.event(Event::Key(key), &state), EventResult::Ignored);
+    }
+}
+
+// Arrows follow Tab past the scope's ends too: they escape to the next
+// sibling by default and cycle inside a scope that wraps.
+#[test]
+fn opted_in_arrows_honor_tab_wrap_at_the_scope_ends() {
+    let state = FocusTestState {
+        focus: arrow_focus(&["row", "b"]),
+    };
+    let mut driver = focus_driver(10, 1);
+
+    let escaping = ScopeOptions::default().arrow_traversal(ArrowTraversal::Vertical);
+    render_arrow_fixture(&mut driver, &state, &escaping);
+    assert_eq!(
+        driver.event(Event::Key(KeyEvent::new(KeyCode::Down)), &state),
+        moved_to(&["after"])
+    );
+
+    let wrapping = ScopeOptions::default()
+        .arrow_traversal(ArrowTraversal::Vertical)
+        .tab_wrap(TabWrap::Wrap);
+    render_arrow_fixture(&mut driver, &state, &wrapping);
+    assert_eq!(
+        driver.event(Event::Key(KeyEvent::new(KeyCode::Down)), &state),
+        moved_to(&["row", "a"])
+    );
+}
+
+/// A focusable leaf that uses Down itself, as a list does.
+struct ArrowConsumer;
+
+impl Component<FocusTestState, FocusTestMsg> for ArrowConsumer {
+    fn declare(&mut self, _ctx: &mut DeclareCtx<'_, FocusTestState, FocusTestMsg>) {}
+
+    fn paint(&mut self, _ctx: &mut PaintCtx<'_, FocusTestState>) {}
+
+    fn handle_event(
+        &mut self,
+        event: &Event,
+        _state: &FocusTestState,
+        _ctx: &mut EventCtx<'_>,
+    ) -> EventResult<FocusTestMsg> {
+        match event {
+            Event::Key(key) if key.code == KeyCode::Down => EventResult::Consumed,
+            _ => EventResult::Ignored,
+        }
+    }
+
+    fn scope_options(&self, _state: &FocusTestState) -> ScopeOptions {
+        ScopeOptions::default().focusable(true)
+    }
+}
+
+// A list or text input inside an opted-in scope must keep its own arrows;
+// only a key nothing handled becomes a focus step.
+#[test]
+fn a_component_that_handles_an_arrow_keeps_it_inside_an_opted_in_scope() {
+    let state = FocusTestState {
+        focus: arrow_focus(&["row", "list"]),
+    };
+    let mut driver = focus_driver(10, 1);
+    let area = driver.area();
+    driver.render(&state, |ctx| {
+        ctx.scope(
+            ChildId::Static("row"),
+            Rect::ZERO,
+            ScopeOptions::default().arrow_traversal(ArrowTraversal::Vertical),
+            |ctx| {
+                ctx.component(ChildId::Static("list"), ArrowConsumer, area);
+                ctx.component(ChildId::Static("b"), FocusLeaf::enabled(), area);
+            },
+        );
+    });
+
+    assert_eq!(
+        driver.event(Event::Key(KeyEvent::new(KeyCode::Down)), &state),
+        EventResult::Consumed
+    );
+    // Up is not the list's, so it steps back; with nothing before the list
+    // and no wrapping it escapes, exactly as Shift+Tab does there.
+    assert_eq!(
+        driver.event(Event::Key(KeyEvent::new(KeyCode::Up)), &state),
+        driver.event(Event::Key(KeyEvent::new(KeyCode::BackTab)), &state),
+    );
+}
+
+// The root setting covers the whole app, and a scope outside the one holding
+// focus grants nothing.
+#[test]
+fn the_root_setting_applies_everywhere_and_a_sibling_scope_setting_does_not() {
+    let state = FocusTestState {
+        focus: arrow_focus(&["after"]),
+    };
+
+    let mut scoped = focus_driver(10, 1);
+    render_arrow_fixture(
+        &mut scoped,
+        &state,
+        &ScopeOptions::default().arrow_traversal(ArrowTraversal::Both),
+    );
+    assert_eq!(
+        scoped.event(Event::Key(KeyEvent::new(KeyCode::Up)), &state),
+        EventResult::Ignored,
+        "focus sits outside the opted-in scope"
+    );
+
+    let mut rooted = Driver::with(
+        Ratcn::new()
+            .focus(|state: &FocusTestState| &state.focus, FocusTestMsg::Focus)
+            .arrow_traversal(ArrowTraversal::Vertical),
+        10,
+        1,
+    );
+    render_arrow_fixture(&mut rooted, &state, &ScopeOptions::default());
+    assert_eq!(
+        rooted.event(Event::Key(KeyEvent::new(KeyCode::Up)), &state),
+        moved_to(&["row", "b"])
+    );
+}
